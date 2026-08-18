@@ -1,5 +1,6 @@
 import https from 'https';
 import * as crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 
 import FormData from 'form-data';
 import OAuth from 'oauth-1.0a';
@@ -197,7 +198,15 @@ export function getAxiosConfiguration({
 
     if (outboundPolicy) {
         axiosConfig.maxRedirects = outboundPolicy.maxRedirects;
-        if (!axiosConfig.httpAgent && !axiosConfig.httpsAgent) {
+        // ponytail: China-network patch — same as outbound-policy.ts, forward proxy wins over safe agents.
+        const proxyUrl = process.env['NANGO_OUTBOUND_PROXY'] || process.env['HTTPS_PROXY'] || process.env['https_proxy'] || '';
+        if (proxyUrl) {
+            const require = createRequire(import.meta.url);
+            const { HttpProxyAgent } = require('http-proxy-agent') as typeof import('http-proxy-agent');
+            const { HttpsProxyAgent } = require('https-proxy-agent') as typeof import('https-proxy-agent');
+            axiosConfig.httpAgent = new HttpProxyAgent(proxyUrl);
+            axiosConfig.httpsAgent = new HttpsProxyAgent(proxyUrl);
+        } else if (!axiosConfig.httpAgent && !axiosConfig.httpsAgent) {
             const agents = getSafeHttpAgents(outboundPolicy);
             axiosConfig.httpAgent = agents.httpAgent;
             axiosConfig.httpsAgent = agents.httpsAgent;

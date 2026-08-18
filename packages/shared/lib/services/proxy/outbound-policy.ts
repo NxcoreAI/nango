@@ -10,6 +10,7 @@ import {
 } from '@nangohq/egress';
 
 import { envs } from '../../env.js';
+import { createRequire } from 'node:module';
 
 import type { OutboundUrlPolicy, ValidateOutboundUrlContext } from '@nangohq/egress';
 import type { AxiosRequestConfig } from 'axios';
@@ -70,7 +71,18 @@ export async function assertSafeOAuthUrl(url: string, ctx?: ValidateOutboundUrlC
     return assertSafeOutboundUrl(url, getOAuthOutboundUrlPolicy(), { context: 'oauth', ...ctx });
 }
 
+// ponytail: China-network patch — Nango's safe agents ignore HTTP(S)_PROXY; route OAuth egress
+// through a forward proxy when set. Lost on submodule update; re-apply or fix via TUN mode.
+const OUTBOUND_PROXY_URL = process.env['NANGO_OUTBOUND_PROXY'] || process.env['HTTPS_PROXY'] || process.env['https_proxy'] || '';
+
 export function getOAuthSafeHttpAgents(): { httpAgent: http.Agent; httpsAgent: https.Agent } {
+    if (OUTBOUND_PROXY_URL) {
+        // CJS deps without ESM named exports — must go through require, not import.
+        const require = createRequire(import.meta.url);
+        const { HttpProxyAgent } = require('http-proxy-agent') as typeof import('http-proxy-agent');
+        const { HttpsProxyAgent } = require('https-proxy-agent') as typeof import('https-proxy-agent');
+        return { httpAgent: new HttpProxyAgent(OUTBOUND_PROXY_URL), httpsAgent: new HttpsProxyAgent(OUTBOUND_PROXY_URL) };
+    }
     return getSafeHttpAgents(getOAuthOutboundUrlPolicy());
 }
 
@@ -99,7 +111,7 @@ function stripUnsafeOAuthRedirectHeaders(headers: Record<string, unknown> | unde
  */
 export function getOAuthAxiosRequestConfig(): Pick<AxiosRequestConfig, 'httpAgent' | 'httpsAgent' | 'maxRedirects' | 'beforeRedirect'> {
     const policy = getOAuthOutboundUrlPolicy();
-    const agents = getSafeHttpAgents(policy);
+    const agents = getOAuthSafeHttpAgents();
     const redirectValidator = createRedirectValidator(policy);
 
     return {
